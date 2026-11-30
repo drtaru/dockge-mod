@@ -38,12 +38,19 @@ RUN --mount=type=bind,source=docker/apt-cache-key,target=/tmp/apt-cache-key \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
 
-# Build Git and its patched HTTP and WebDAV libraries on the target Debian release.
+# Expat 2.11.0-1 from Forky, pinned to Debian Snapshot so rebuilds survive mirror rotation.
+FROM --platform=$BUILDPLATFORM scratch AS expat_packages
+ADD --checksum=sha256:2a8e9ee7746f8563cd38b7acb324c4ad61c2c877e7ba5f9a5001f44998876526 https://snapshot.debian.org/file/ada5ba509c427ef8f1a4953c8c036810fd69b40a /amd64/libexpat1.deb
+ADD --checksum=sha256:7f7726333b2b5fd44cf38e78e6e4a7f59cd4e398308102a1805d3aefd2e78e85 https://snapshot.debian.org/file/90a82291f7b551d94892707a7e47448de06675a4 /amd64/libexpat1-dev.deb
+ADD --checksum=sha256:ddf1e2d2d0a2379d5696f1441aa9f2e3a6e126ba18411d926ebfe9dcfd11032b https://snapshot.debian.org/file/a608a98a895dcb9d796b56e02f70df86a6a1b3d3 /arm64/libexpat1.deb
+ADD --checksum=sha256:c0ee15e8dc77cc8a39769319b79e62b1626bd711408c2e36cc05b27aa50efa49 https://snapshot.debian.org/file/5759132a35aecbd7f00ab2fbfe46617bc0d75e49 /arm64/libexpat1-dev.deb
+
+# Build Git and libcurl on the target Debian release.
 FROM base AS build_git
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         gcc gettext libc6-dev libbrotli-dev libgnutls28-dev libidn2-dev libkrb5-dev \
-        libnghttp2-dev libpcre2-dev libpsl-dev libssh2-1-dev libzstd-dev make patch pkg-config xz-utils zlib1g-dev \
+        libnghttp2-dev libpcre2-dev libpsl-dev libssh2-1-dev libzstd-dev make pkg-config xz-utils zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5 https://curl.se/download/curl-8.23.0.tar.xz /tmp/curl.tar.xz
 WORKDIR /src/curl
@@ -55,15 +62,9 @@ RUN tar -xJf /tmp/curl.tar.xz --strip-components=1 \
     && ldconfig \
     && curl-config --features | grep -qx GSS-API
 
-ADD --checksum=sha256:c624ba2998fc65df1163a49641ff3f9ab73138b11641d92c86bee0fb01b1bc7f https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.xz /tmp/expat.tar.xz
-# Expat 2.10.0 needs the upstream CVE-2026-124317 fix until the next release.
-COPY docker/patches/expat-prepare.patch docker/patches/expat-fix.patch /tmp/
-WORKDIR /src/expat
-RUN tar -xJf /tmp/expat.tar.xz --strip-components=1 \
-    && patch -p2 -i /tmp/expat-prepare.patch \
-    && patch -p2 -i /tmp/expat-fix.patch \
-    && ./configure --prefix=/usr/local --disable-static --without-docbook --without-tests --without-examples --without-xmlwf \
-    && make -j"$(nproc)" install
+ARG TARGETARCH
+RUN --mount=type=bind,from=expat_packages,target=/tmp/expat \
+    dpkg -i "/tmp/expat/$TARGETARCH/libexpat1.deb" "/tmp/expat/$TARGETARCH/libexpat1-dev.deb"
 
 ADD --checksum=sha256:f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz /tmp/git.tar.xz
 WORKDIR /src/git
@@ -71,7 +72,7 @@ RUN tar -xJf /tmp/git.tar.xz --strip-components=1 \
     && make -j"$(nproc)" prefix=/usr gitexecdir=/usr/lib/git-core DESTDIR=/out INSTALL_STRIP=-s \
         NO_RUST=1 NO_TCLTK=1 NO_OPENSSL=1 USE_LIBPCRE2=1 install \
     && mkdir -p /out/usr/local/lib \
-    && cp -a /usr/local/lib/libcurl.so.4* /usr/local/lib/libexpat.so.1* /out/usr/local/lib/
+    && cp -a /usr/local/lib/libcurl.so.4* /out/usr/local/lib/
 
 ############################################
 # Healthcheck Binary
@@ -88,18 +89,18 @@ COPY ./extra/healthcheck.go ./extra/healthcheck.go
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o ./extra/healthcheck ./extra/healthcheck.go
 
-# Use Docker's Compose release with patched dependencies until the CLI image
-# includes fixes for CVE-2026-116591 and CVE-2026-78661.
+# Rebuild Compose with patched Go networking dependencies until the CLI image
+# includes the fix for CVE-2026-78661.
 FROM go_builder AS build_compose
 WORKDIR /src
 ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    compose_version=v5.7.1 \
+    compose_version=v5.8.1 \
     && go mod download "github.com/docker/compose/v5@$compose_version" \
     && cp -R "/go/pkg/mod/github.com/docker/compose/v5@$compose_version/." . \
     && chmod u+w go.mod go.sum \
-    && go get github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 \
+    && go get golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
         go build -mod=mod -trimpath -ldflags="-s -w -X github.com/docker/compose/v5/internal.Version=$compose_version" -o /docker-compose ./cmd
 
@@ -168,11 +169,13 @@ COPY --from=build_compose /docker-compose /usr/local/libexec/docker/cli-plugins/
 COPY --from=build_buildx /docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=build_git /out/usr/ /usr/
 COPY --from=build_git /src/curl/COPYING /usr/local/share/doc/curl/COPYING
-COPY --from=build_git /src/expat/COPYING /usr/local/share/doc/expat/COPYING
-RUN ldconfig \
+ARG TARGETARCH
+RUN --mount=type=bind,from=expat_packages,target=/tmp/expat \
+    dpkg -i "/tmp/expat/$TARGETARCH/libexpat1.deb" \
+    && ldconfig \
     && ldd /usr/lib/git-core/git-http-push > /tmp/git-http-libraries \
     && grep -Fq 'libcurl.so.4 => /usr/local/lib/libcurl.so.4' /tmp/git-http-libraries \
-    && grep -Fq 'libexpat.so.1 => /usr/local/lib/libexpat.so.1' /tmp/git-http-libraries \
+    && grep -Eq 'libexpat\.so\.1 => /(usr/)?lib/[^/ ]+/libexpat\.so\.1 ' /tmp/git-http-libraries \
     && ! grep -Fq 'not found' /tmp/git-http-libraries \
     && rm /tmp/git-http-libraries
 COPY --from=build /app/node_modules /app/node_modules
