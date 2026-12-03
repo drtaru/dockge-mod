@@ -36,6 +36,8 @@ export class Terminal {
     protected args : string | string[];
     protected cwd : string;
     protected env? : NodeJS.ProcessEnv;
+    // Run as another user, with only env instead of the server environment
+    protected user? : { uid : number, gid : number };
     protected callback? : (exitCode : number) => void;
 
     protected _rows : number = TERMINAL_ROWS;
@@ -142,10 +144,12 @@ export class Terminal {
                 cwd: this.cwd,
                 // Merge extra variables into the server environment. Without
                 // them, the child inherits the server environment as before.
-                env: this.env ? {
+                env: this.user ? this.env : this.env ? {
                     ...process.env,
                     ...this.env,
                 } : undefined,
+                uid: this.user?.uid,
+                gid: this.user?.gid,
                 // The instance size, not the global default — joinCombinedTerminal
                 // and client size hints set _cols before start() runs.
                 cols: this.cols,
@@ -335,7 +339,18 @@ export class Terminal {
         return terminal;
     }
 
-    public static exec(server : DockgeServer, socket : DockgeSocket | undefined, terminalName : string, file : string, args : string | string[], cwd : string, env? : NodeJS.ProcessEnv) : Promise<number> {
+    /**
+     * Run a command in a progress terminal and resolve with its exit code.
+     * @param user Run as this user. env then replaces the server environment.
+     */
+    public static async exec(server : DockgeServer, socket : DockgeSocket | undefined, terminalName : string, file : string, args : string | string[], cwd : string, env? : NodeJS.ProcessEnv, user? : { uid : number, gid : number }) : Promise<number> {
+        return (await Terminal.execWithOutput(server, socket, terminalName, file, args, cwd, env, user)).exitCode;
+    }
+
+    /**
+     * Like exec, and also give the last output, to explain a failure.
+     */
+    public static execWithOutput(server : DockgeServer, socket : DockgeSocket | undefined, terminalName : string, file : string, args : string | string[], cwd : string, env? : NodeJS.ProcessEnv, user? : { uid : number, gid : number }) : Promise<{ exitCode : number, output : string }> {
         return new Promise((resolve, reject) => {
             // check if terminal exists
             if (Terminal.terminalMap.has(terminalName)) {
@@ -344,6 +359,7 @@ export class Terminal {
             }
 
             let terminal = new Terminal(server, terminalName, file, args, cwd, env);
+            terminal.user = user;
             terminal.rows = PROGRESS_TERMINAL_ROWS;
 
             if (socket) {
@@ -352,7 +368,10 @@ export class Terminal {
 
             terminal.onExit((exitCode : number) => {
                 clearTimeout(limit);
-                resolve(exitCode);
+                resolve({
+                    exitCode,
+                    output: terminal.getBuffer(),
+                });
             });
 
             // A hung operation would block every later operation on the stack.
@@ -391,8 +410,8 @@ export class Terminal {
     }
 
     /**
-     * Remove a client from every terminal. Called on socket disconnect so an
-     * interactive terminal can close when its last client leaves.
+     * Remove a client from every terminal. Called on socket disconnect, so
+     * no output goes to a closed socket.
      * @param socket The client
      */
     public static leaveAll(socket : DockgeSocket) {
@@ -405,44 +424,12 @@ export class Terminal {
 }
 
 /**
- * Interactive terminal
- * Mainly used for container exec
+ * A shell the user types into. Like Dockge, it keeps running when its last
+ * client leaves, so a long command finishes, and the next visit joins it.
  */
 export class InteractiveTerminal extends Terminal {
-    /** Delay from last client disconnect to shell close, to survive brief network drops. */
-    public static readonly CLOSE_DELAY = 10 * 1000;
-
-    /** Close delay for this terminal, in milliseconds */
-    protected closeDelay = InteractiveTerminal.CLOSE_DELAY;
-
-    protected closeTimer? : NodeJS.Timeout;
-
     public write(input : string) {
         this.ptyProcess?.write(input);
-    }
-
-    public join(socket : DockgeSocket) {
-        clearTimeout(this.closeTimer);
-        this.closeTimer = undefined;
-        super.join(socket);
-    }
-
-    /**
-     * Remove a client, and close the shell shortly after the last one leaves.
-     * Otherwise the shell stayed open for the next session, which then could
-     * not start a new one.
-     * @param socket The client
-     */
-    public leave(socket : DockgeSocket) {
-        super.leave(socket);
-        if (Object.keys(this.socketList).length === 0 && !this.closeTimer) {
-            this.closeTimer = setTimeout(() => {
-                this.closeTimer = undefined;
-                if (Object.keys(this.socketList).length === 0) {
-                    this.close();
-                }
-            }, this.closeDelay);
-        }
     }
 
     /**
@@ -452,8 +439,6 @@ export class InteractiveTerminal extends Terminal {
     close() {
         clearInterval(this.keepAliveInterval);
         clearInterval(this.kickDisconnectedClientsInterval);
-        clearTimeout(this.closeTimer);
-        this.closeTimer = undefined;
 
         // Leave the map now so a join during shutdown starts a new shell
         if (Terminal.terminalMap.get(this.name) === this) {
@@ -497,7 +482,7 @@ export class MainTerminal extends InteractiveTerminal {
         let shell;
 
         // Throw an error if console is not enabled
-        if (!server.config.enableConsole) {
+        if (!server.consoleEnabled) {
             throw new Error("Console is not enabled.");
         }
 
@@ -511,8 +496,6 @@ export class MainTerminal extends InteractiveTerminal {
             shell = "bash";
         }
         super(server, name, shell, [], server.stacksDir);
-        // A page reload or brief network drop must not kill a host shell command
-        this.closeDelay = 60 * 1000;
     }
 
     public write(input : string) {

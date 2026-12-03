@@ -8,6 +8,7 @@ import { ImageUpdateChecker } from "../image-update";
 import { StackBackup } from "../stack-backup";
 import { DockerResources, normalizeRepository, PRUNE_KINDS, ProtectedResources, refRepository, RESOURCE_KINDS } from "../docker-resources";
 import { Terminal } from "../terminal";
+import { RegistryLogins } from "../registry-login";
 import { getComposeTerminalName } from "../../common/util-common";
 
 /**
@@ -53,6 +54,24 @@ function checkComposeStrings(name : unknown, composeYAML : unknown, composeENV :
 }
 
 /**
+ * Answer a failed registry login or logout. Docker's error text goes as
+ * plain text: the client would read characters such as @ or { in it as
+ * translation syntax.
+ * @param error The error
+ * @param callback The callback of the event
+ */
+function registryLoginError(error : unknown, callback : unknown) {
+    if (error instanceof ValidationError) {
+        callbackError(error, callback);
+    } else {
+        callbackResult({
+            ok: false,
+            msg: errorMessage(error),
+        }, callback);
+    }
+}
+
+/**
  * Images, volumes, and networks a prune must keep. This server's stacks keep
  * their resources even when not running; docker does not know which stacks
  * this server manages, so its own prune cannot keep them.
@@ -66,6 +85,7 @@ async function protectedResources(server : DockgeServer) : Promise<ProtectedReso
     const projects = new Set<string>();
     const images = new Set<string>();
     const repositories = new Set<string>();
+    const networks = new Set<string>();
 
     // Read from disk, not the cache, so compose files changed outside this server are still protected
     const stackList = await Stack.getStackList(server, false);
@@ -93,12 +113,16 @@ async function protectedResources(server : DockgeServer) : Promise<ProtectedReso
         for (const image of info.buildImages) {
             repositories.add(normalizeRepository(image));
         }
+        for (const network of info.externalNetworks) {
+            networks.add(network);
+        }
     }
 
     return {
         projects,
         images,
         repositories,
+        networks,
     };
 }
 
@@ -378,8 +402,17 @@ export class DockerSocketHandler extends AgentSocketHandler {
                     throw new ValidationError("Stack name must be a string");
                 }
 
-                const stack = await Stack.getStack(server, stackName);
-                const containerList = Object.fromEntries(await stack.getServiceStatusList());
+                // Like Dockge 1.5.0, a failure answers ok with empty lists:
+                // older clients ignore an answer that is not ok and would
+                // keep showing old states. The error field is additive.
+                let containerList : Record<string, unknown[]> = {};
+                let error : string | undefined;
+                try {
+                    const stack = await Stack.getStack(server, stackName);
+                    containerList = Object.fromEntries(await stack.getServiceStatusList());
+                } catch (e) {
+                    error = errorMessage(e);
+                }
 
                 // Dockge 1.5.0 expects one status string per service. The
                 // container details go in a separate field.
@@ -392,6 +425,7 @@ export class DockerSocketHandler extends AgentSocketHandler {
                     ok: true,
                     serviceStatusList,
                     containerList,
+                    ...(error !== undefined ? { error } : {}),
                 }, callback);
             } catch (e) {
                 callbackError(e, callback);
@@ -744,6 +778,107 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 callbackResult(composeConfigResult(result), callback);
             } catch (e) {
                 callbackError(e, callback);
+            }
+        });
+
+        // Networks with their subnets, containers, and the stacks that use
+        // them. A new event, so older clients are not affected.
+        agentSocket.on("getNetworkOverview", async (callback) => {
+            try {
+                checkLogin(socket);
+                const networks = await DockerResources.networkOverview();
+
+                // Compose projects and external networks of this server's stacks
+                const projectStack = new Map<string, string>();
+                const externalUsers = new Map<string, Set<string>>();
+                for (const stack of (await Stack.getStackList(server)).values()) {
+                    if (!stack.isManagedByDockge) {
+                        continue;
+                    }
+                    const info = stack.composeInfo;
+                    for (const project of info.projectNames) {
+                        projectStack.set(project, stack.name);
+                    }
+                    for (const network of info.externalNetworks) {
+                        if (!externalUsers.has(network)) {
+                            externalUsers.set(network, new Set());
+                        }
+                        externalUsers.get(network)?.add(stack.name);
+                    }
+                }
+
+                callbackResult({
+                    ok: true,
+                    networks: networks.map((network) => {
+                        // A project of this server is a stack; any other is
+                        // a compose project started elsewhere
+                        const stacks = new Map<string, boolean>();
+                        const addProject = (project : string | null) => {
+                            if (project) {
+                                const stackName = projectStack.get(project);
+                                stacks.set(stackName ?? project, stackName !== undefined);
+                            }
+                        };
+                        addProject(network.project);
+                        network.containers.forEach((container) => addProject(container.project));
+                        externalUsers.get(network.name)?.forEach((stackName) => stacks.set(stackName, true));
+
+                        return {
+                            ...network,
+                            stacks: [ ...stacks ].map(([ name, managed ]) => ({
+                                name,
+                                managed,
+                            })).sort((a, b) => a.name.localeCompare(b.name)),
+                        };
+                    }),
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        // Registry logins of this host, without their secrets
+        agentSocket.on("getRegistryLogins", async (callback) => {
+            try {
+                checkLogin(socket);
+                callbackResult({
+                    ok: true,
+                    logins: await RegistryLogins.list(),
+                    configDir: RegistryLogins.configDir(),
+                    source: RegistryLogins.source,
+                    writable: await RegistryLogins.writable(),
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        agentSocket.on("addRegistryLogin", async (registry : unknown, username : unknown, token : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                const warning = await RegistryLogins.login(registry, username, token);
+                callbackResult({
+                    ok: true,
+                    msg: "registryLoginSaved",
+                    msgi18n: true,
+                    warning,
+                }, callback);
+            } catch (e) {
+                registryLoginError(e, callback);
+            }
+        });
+
+        agentSocket.on("removeRegistryLogin", async (registry : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                await RegistryLogins.logout(registry);
+                callbackResult({
+                    ok: true,
+                    msg: "registryLoginRemoved",
+                    msgi18n: true,
+                }, callback);
+            } catch (e) {
+                registryLoginError(e, callback);
             }
         });
 

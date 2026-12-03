@@ -34,6 +34,7 @@ RUN --mount=type=bind,source=docker/apt-cache-key,target=/tmp/apt-cache-key \
         libpsl5 \
         libssh2-1 \
         libzstd1 \
+        openssh-client \
         perl \
         zlib1g \
     && rm -rf /var/lib/apt/lists/*
