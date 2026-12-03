@@ -2,32 +2,104 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/drtaru/dockge-mod/blob/master/docker/openvex.json",
   "author": "dockge-mod",
-  "timestamp": "2026-11-22T00:00:00Z",
-  "version": 2,
+  "timestamp": "2026-12-03T00:00:00Z",
+  "version": 3,
   "statements": [
     {
       "vulnerability": { "name": "CVE-2026-41567" },
       "products": [
         {
-          "@id": "pkg:golang/github.com/docker/buildx",
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
           "subcomponents": [{ "@id": "pkg:golang/github.com/docker/docker@v28.5.2%2Bincompatible" }]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "The affected archive endpoint is in the Docker Engine daemon. This Buildx binary links only pkg/namesgenerator from the affected module, as checked in docker/Dockerfile."
+      "impact_statement": "The archive endpoint is part of the Docker Engine daemon. The amd64 and arm64 Buildx binaries in the pinned Docker CLI image link only pkg/namesgenerator from this module."
     },
     {
       "vulnerability": { "name": "CVE-2026-42306" },
       "products": [
         {
-          "@id": "pkg:golang/github.com/docker/buildx",
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
           "subcomponents": [{ "@id": "pkg:golang/github.com/docker/docker@v28.5.2%2Bincompatible" }]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "The affected bind mount handling is in the Docker Engine daemon. This Buildx binary links only pkg/namesgenerator from the affected module, as checked in docker/Dockerfile."
+      "impact_statement": "The bind mount handling is part of the Docker Engine daemon. The pinned Buildx binaries link only pkg/namesgenerator from this module."
+    },
+    {
+      "vulnerability": { "name": "CVE-2026-41568" },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/docker/docker@v28.5.2%2Bincompatible" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The affected mountpoint creation is part of the Docker Engine daemon. The pinned Buildx binaries link only pkg/namesgenerator from this module."
+    },
+    {
+      "vulnerability": { "name": "CVE-2026-33997" },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/docker/docker@v28.5.2%2Bincompatible" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The plugin privilege validator is part of the Docker Engine daemon. The pinned Buildx binaries link only pkg/namesgenerator from this module."
+    },
+    {
+      "vulnerability": { "name": "CVE-2026-34040" },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/docker/docker@v28.5.2%2Bincompatible" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The authorization middleware is part of the Docker Engine daemon. The pinned Buildx binaries link only pkg/namesgenerator from this module."
+    },
+    {
+      "vulnerability": { "name": "CVE-2026-92542" },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/docker/docker@v28.5.2%2Bincompatible" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The Swarm overlay network driver is part of the Docker Engine daemon. The pinned Buildx binaries link only pkg/namesgenerator from this module."
+    },
+    {
+      "vulnerability": { "name": "CVE-2026-17106" },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
+          "subcomponents": [{ "@id": "pkg:golang/github.com/moby/go-archive@v0.2.0" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The amd64 and arm64 release dependency lists include only the compression subpackage. The pinned Buildx binaries contain no archive extraction symbols from this module."
+    },
+    {
+      "vulnerability": { "name": "GO-2026-5932" },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/docker/buildx@v0.39.1",
+          "subcomponents": [{ "@id": "pkg:golang/golang.org/x/crypto@v0.58.0" }]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "OpenPGP is absent from the amd64 and arm64 release dependency lists and from the symbols in the pinned Buildx binaries."
     }
   ]
 }

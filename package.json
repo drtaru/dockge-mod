@@ -100,6 +100,9 @@
     },
     "private": true,
     "overrides": {
+        "engine.io-client": {
+            "ws": "^8.23.0"
+        },
         "lodash": "^4.18.1",
         "redbean-node": {
             "glob": "~14.0.6"
