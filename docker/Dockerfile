@@ -1,12 +1,13 @@
 ############################################
-# Docker CLI
-# The Docker CLI binary from Docker's official image.
+# Docker CLI and Buildx
+# The Docker CLI and Buildx binaries from Docker's official image.
 # This avoids Docker's apt repository and
 # the curl, gnupg, and unzip packages that it needed.
 #
-# buildx: `docker compose build` for stacks with a build section.
+# Buildx supports stacks with a build section. See docker/openvex.json for the
+# linked packages reviewed for this pinned release.
 ############################################
-FROM docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS docker_cli
+FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker_cli
 
 ############################################
 # Base
@@ -36,14 +37,14 @@ RUN --mount=type=bind,source=docker/apt-cache-key,target=/tmp/apt-cache-key \
         perl \
         zlib1g \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
 
-# Expat 2.11.0-1 from Forky, pinned to Debian Snapshot so rebuilds survive mirror rotation.
+# Expat 2.11.0-2 from Forky includes the fix for CVE-2026-137951.
+# Pin it to Debian Snapshot so rebuilds survive mirror rotation.
 FROM --platform=$BUILDPLATFORM scratch AS expat_packages
-ADD --checksum=sha256:2a8e9ee7746f8563cd38b7acb324c4ad61c2c877e7ba5f9a5001f44998876526 https://snapshot.debian.org/file/ada5ba509c427ef8f1a4953c8c036810fd69b40a /amd64/libexpat1.deb
-ADD --checksum=sha256:7f7726333b2b5fd44cf38e78e6e4a7f59cd4e398308102a1805d3aefd2e78e85 https://snapshot.debian.org/file/90a82291f7b551d94892707a7e47448de06675a4 /amd64/libexpat1-dev.deb
-ADD --checksum=sha256:ddf1e2d2d0a2379d5696f1441aa9f2e3a6e126ba18411d926ebfe9dcfd11032b https://snapshot.debian.org/file/a608a98a895dcb9d796b56e02f70df86a6a1b3d3 /arm64/libexpat1.deb
-ADD --checksum=sha256:c0ee15e8dc77cc8a39769319b79e62b1626bd711408c2e36cc05b27aa50efa49 https://snapshot.debian.org/file/5759132a35aecbd7f00ab2fbfe46617bc0d75e49 /arm64/libexpat1-dev.deb
+ADD --checksum=sha256:38a953472710e64f578ae2ed11ad62dba82544ac702e758113f858ec4028fe74 https://snapshot.debian.org/file/ebbc9484646d67899399e34c85783ae9f181a9f6 /amd64/libexpat1.deb
+ADD --checksum=sha256:762d08e170ca4db7dc957f6f7bb3885577c3998b3ac2fd4c7f5e332eb4c7a312 https://snapshot.debian.org/file/062e18734b1d7a615e50ba08a690ada38a7f381c /amd64/libexpat1-dev.deb
+ADD --checksum=sha256:9b589e7def4d4d2ff44cf07cba1c0fd26b993945328b3e018e9a268313f79440 https://snapshot.debian.org/file/1a55fab66baa1d0b7712c42f286b975e61626a32 /arm64/libexpat1.deb
+ADD --checksum=sha256:0663a415461b334f23baffd6f96972926f55b522e5fe40b0158b76a6223bf883 https://snapshot.debian.org/file/eac6fcad7acd7849e10145bc93fb639acf15fd31 /arm64/libexpat1-dev.deb
 
 # Build Git and libcurl on the target Debian release.
 FROM base AS build_git
@@ -89,8 +90,8 @@ COPY ./extra/healthcheck.go ./extra/healthcheck.go
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o ./extra/healthcheck ./extra/healthcheck.go
 
-# Rebuild Compose with patched Go networking dependencies until the CLI image
-# includes the fix for CVE-2026-78661.
+# Rebuild Compose with patched networking and OpenTelemetry dependencies.
+# The upstream Compose 5.8.1 binary still links code affected by CVE-2026-128085.
 FROM go_builder AS build_compose
 WORKDIR /src
 ARG TARGETOS
@@ -100,26 +101,9 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     && go mod download "github.com/docker/compose/v5@$compose_version" \
     && cp -R "/go/pkg/mod/github.com/docker/compose/v5@$compose_version/." . \
     && chmod u+w go.mod go.sum \
-    && go get golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 \
+    && go get golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 go.opentelemetry.io/otel/sdk@v1.47.0 \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
         go build -mod=mod -trimpath -ldflags="-s -w -X github.com/docker/compose/v5/internal.Version=$compose_version" -o /docker-compose ./cmd
-
-# Use the patched archive dependency until Docker's Buildx release includes it.
-# Check the Docker daemon exclusions in docker/openvex.json against the linked packages.
-FROM go_builder AS build_buildx
-WORKDIR /src
-ARG TARGETOS
-ARG TARGETARCH
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    buildx_version=v0.39.1 \
-    && go mod download "github.com/docker/buildx@$buildx_version" \
-    && cp -R "/go/pkg/mod/github.com/docker/buildx@$buildx_version/." . \
-    && chmod u+w go.mod go.sum \
-    && go get github.com/moby/go-archive@v0.3.3 golang.org/x/crypto@v0.59.0 \
-    && export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    && go list -mod=mod -deps ./cmd/buildx > /tmp/buildx-packages \
-    && test "$(grep '^github.com/docker/docker/' /tmp/buildx-packages)" = github.com/docker/docker/pkg/namesgenerator \
-    && go build -mod=mod -trimpath -ldflags="-s -w -X github.com/docker/buildx/version.Version=$buildx_version" -o /docker-buildx ./cmd/buildx
 
 ############################################
 # Build
@@ -164,9 +148,10 @@ WORKDIR /app
 # bundled dependencies from the image.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
         /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --chown=node:node --from=build_healthcheck /app/extra/healthcheck /app/extra/healthcheck
 COPY --from=build_compose /docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
-COPY --from=build_buildx /docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY --from=docker_cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=build_git /out/usr/ /usr/
 COPY --from=build_git /src/curl/COPYING /usr/local/share/doc/curl/COPYING
 ARG TARGETARCH
