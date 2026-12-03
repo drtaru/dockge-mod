@@ -144,6 +144,16 @@ export const defaultComposeOverrideTemplate = `# This file merges with the compo
 `;
 
 /**
+ * The compose project name docker derives from a name: lowercase, only
+ * [a-z0-9_-], without a leading "_" or "-".
+ * @param name A directory name, a compose `name:`, or COMPOSE_PROJECT_NAME
+ * @returns The project name; "" if nothing is left
+ */
+export function normalizeProjectName(name : string) : string {
+    return name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[_-]+/, "");
+}
+
+/**
  * Name a new override file after the base file (e.g. compose.yml ->
  * compose.override.yml), which is clearer than a fixed name.
  * @param composeFileName Name of the base compose file
@@ -248,6 +258,16 @@ export function getCryptoRandomInt(min: number, max: number):number {
  */
 export function isComposeServiceName(name : string) : boolean {
     return /^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$/.test(name);
+}
+
+/**
+ * Check that a name is a valid docker network name, which also makes it
+ * safe in a compose file without quotes.
+ * @param name The network name
+ * @returns True when docker accepts the name
+ */
+export function isNetworkName(name : string) : boolean {
+    return /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name) && name.length <= 128;
 }
 
 /**

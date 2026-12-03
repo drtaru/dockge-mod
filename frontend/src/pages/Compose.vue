@@ -49,7 +49,7 @@
                     @backups="openBackups"
                     @down="downStack"
                     @discard="askDiscard"
-                    @delete="$refs.confirmDeleteStack.show()"
+                    @delete="deleteConfirmName = ''; $refs.confirmDeleteStack.show()"
                 />
             </div>
 
@@ -130,7 +130,7 @@
                         :endpoint="endpoint"
                         :processing="processing"
                         :show-logs="modFeatures"
-                        :service-actions="modFeatures"
+                        :service-actions="modFeatures || statusHasServiceActions"
                         @start-service="startService"
                         @stop-service="stopService"
                         @restart-service="restartService"
@@ -410,8 +410,38 @@
             </div>
 
             <!-- Delete Dialog -->
-            <Confirm ref="confirmDeleteStack" btn-style="btn-danger" :yes-text="$t('deleteStack')" :no-text="$t('cancel')" @yes="deleteDialog">
-                {{ $t("deleteStackMsg") }}
+            <Confirm
+                ref="confirmDeleteStack"
+                btn-style="btn-danger"
+                :title="$t('deleteStackTitle', [ stack.name ])"
+                :yes-text="$t('deleteStackYes')"
+                :no-text="$t('cancel')"
+                :yes-disabled="deleteConfirmName !== stack.name"
+                @yes="deleteDialog"
+            >
+                <div class="alert alert-danger">
+                    <strong>{{ $t("deleteStackMsg") }}</strong>
+                </div>
+                <p class="mb-1">{{ $t("deleteStackDeletes") }}</p>
+                <ul>
+                    <li>{{ $t("deleteStackFolder") }}</li>
+                    <li>{{ $t("deleteStackData") }}</li>
+                    <li>{{ $t("deleteStackHistory") }}</li>
+                    <li>{{ $t("deleteStackContainers") }}</li>
+                </ul>
+                <p>{{ $t("deleteStackKeeps") }}</p>
+                <label for="delete-confirm-name" class="form-label">
+                    {{ $t("deleteStackTypeName", [ stack.name ]) }}
+                </label>
+                <input
+                    id="delete-confirm-name"
+                    v-model="deleteConfirmName"
+                    type="text"
+                    class="form-control"
+                    autocomplete="off"
+                    spellcheck="false"
+                    @keydown.enter.prevent
+                />
             </Confirm>
 
             <!-- Pull & Redeploy Dialog -->
@@ -476,6 +506,7 @@ import {
     RUNNING,
     defaultComposeOverrideTemplate,
     POLL_INTERVAL_DEFAULT,
+    isNetworkName,
 } from "../../../common/util-common";
 import { containerListFromStatus, isWebUrl } from "../util-frontend";
 import NetworkInput from "../components/NetworkInput.vue";
@@ -502,6 +533,20 @@ services:
       - "8080:80"
 `;
 const envDefault = "# VARIABLE=value #comment";
+
+/**
+ * The template of a new stack, joined to the shared proxy network.
+ * @param {string} network a valid network name
+ * @returns {string} the compose file
+ */
+function proxyTemplate(network) {
+    return template + `    networks:
+      - ${network}
+networks:
+  ${network}:
+    external: true
+`;
+}
 
 export default {
     components: {
@@ -593,6 +638,11 @@ export default {
 
     data() {
         return {
+            // What the user typed in the delete dialog. Delete needs the stack name.
+            deleteConfirmName: "",
+            // True once a status answer shows the upstream master format,
+            // whose agents have the service actions
+            statusHasServiceActions: false,
             jsonConfig: {},
             envsubstJSONConfig: {},
             yamlError: "",
@@ -807,11 +857,7 @@ export default {
         },
 
         url() {
-            if (this.stack.endpoint) {
-                return `/compose/${this.stack.name}/${this.stack.endpoint}`;
-            } else {
-                return `/compose/${this.stack.name}`;
-            }
+            return this.stackUrl(this.stack);
         },
     },
     watch: {
@@ -924,6 +970,10 @@ export default {
 
             this.yamlCodeChange();
             this.takeEditSnapshot();
+
+            if (composeYAML === template) {
+                this.applyProxyNetwork();
+            }
 
         } else {
             this.stack.name = this.$route.params.stackName;
@@ -1065,6 +1115,11 @@ export default {
             this.poll("serviceStatus", "serviceStatusList", [ this.stack.name ], (res) => {
                 if (res.ok) {
                     this.serviceStatusList = res.containerList ?? containerListFromStatus(res.serviceStatusList);
+                    // Dockge 1.5.0 sends a string per service and has no
+                    // service actions; upstream master sends arrays and has them
+                    if (Object.values(res.serviceStatusList ?? {}).some(Array.isArray)) {
+                        this.statusHasServiceActions = true;
+                    }
                 } else if (!res.timeout) {
                     // docker compose ps failed, for example on a compose file
                     // that docker rejects. Old rows would look current.
@@ -1369,8 +1424,12 @@ export default {
 
                 if (res.ok) {
                     this.applySavedState(sent);
-                    this.isEditMode = false;
-                    this.$router.push(this.url);
+                    // Text typed after the send is not saved: stay in edit
+                    // mode, where the dirty mark shows it
+                    if (!this.isDirty) {
+                        this.isEditMode = false;
+                        this.$router.push(this.stackUrl(sent));
+                    }
                 }
             };
 
@@ -1429,9 +1488,10 @@ export default {
          * @returns {Promise<void>}
          */
         async saveStackAndExit() {
-            if (await this.saveStack() && !this.pageGone) {
+            const sent = this.currentEditState();
+            if (await this.saveStack() && !this.pageGone && !this.isDirty) {
                 this.isEditMode = false;
-                this.$router.push(this.url);
+                this.$router.push(this.stackUrl(sent));
             }
         },
 
@@ -1700,6 +1760,19 @@ export default {
         },
 
         /**
+         * The page of the stack in a state or the stack object.
+         * @param {object} state an object with name and endpoint
+         * @returns {string} the route
+         */
+        stackUrl(state) {
+            if (state.endpoint) {
+                return `/compose/${state.name}/${state.endpoint}`;
+            } else {
+                return `/compose/${state.name}`;
+            }
+        },
+
+        /**
          * The values that isDirty compares.
          * @returns {object} a copy of the editable state
          */
@@ -1789,6 +1862,24 @@ export default {
             this.$root.getSocket().emit("getSettings", (res) => {
                 const template = res?.ok ? res.data?.composeOverrideTemplate : null;
                 this.stack.composeOverrideYAML = template || defaultComposeOverrideTemplate;
+            });
+        },
+
+        /**
+         * Put the shared proxy network of the settings into the template of
+         * a new stack. Only an untouched template changes, because the user
+         * may have typed while the settings loaded.
+         * @returns {void}
+         */
+        applyProxyNetwork() {
+            this.$root.getSocket().emit("getSettings", (res) => {
+                const network = res?.ok ? res.data?.proxyNetwork : "";
+                if (!network || !isNetworkName(network) || this.stack.composeYAML !== template || this.isDirty) {
+                    return;
+                }
+                this.stack.composeYAML = proxyTemplate(network);
+                this.yamlCodeChange();
+                this.takeEditSnapshot();
             });
         },
 

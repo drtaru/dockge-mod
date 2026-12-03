@@ -10,6 +10,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 - ARMv7 release images. New releases use Debian 13 on amd64 and arm64.
 
+## [1.5.0-mod-2026-12-03] - 2026-12-03
+
+### Added
+
+- Start, stop, and restart buttons for each service in the container table. Each asks you to confirm. They replace the actions menu that only stacks with more than one service had. ([ed8ff70])
+- The container table shows each service's restart policy under its state, with a tooltip that says what happens after a reboot. ([ed8ff70])
+
+### Changed
+
+- The delete dialog of a stack says that it deletes the stack folder and the data in it, and lists what is kept. You type the stack name to confirm. ([ede450f])
+
+## [1.5.0-mod-2026-12-02] - 2026-12-02
+
+### Added
+
+- A console switch under **Settings** > **Security**. Turning it on asks for your password. `DOCKGE_ENABLE_CONSOLE=true` still works. ([0b4b3bc])
+- Registry logins under **Settings** > **Registry logins**, for private images such as ghcr.io. Pulls and update checks use them. A fine-grained GitHub token gets a warning, because ghcr.io refuses its pulls. ([987c4fc], [cd459e7])
+- A failed pull or update check names the registry that refused access and points to the registry logins. ([987c4fc])
+- Network details on the Resources page: subnet, gateway, the containers on each network with their IP addresses, and the stacks that use it. ([97aa1a8])
+- A network map that shows which stacks share each network. ([97aa1a8])
+- A shared proxy network setting: new stacks join that network as an external network. ([97aa1a8])
+
+## [1.5.0-mod-2026-12-01] - 2026-12-01
+
+### Security
+
+- Git runs as the user who owns a stack's checkout, also for **Pull & Redeploy**, so that user's git config can no longer run commands as root. Git does not run where `.git` is a symlink. ([de815c2])
+
+### Changed
+
+- The console and container shells keep running after the last tab closes, as in Dockge; the next visit joins them. ([2c9d193])
+
+### Fixed
+
+- Prune removed volumes and images that a stopped stack still needs: images from override files, and stacks whose names compose changes, such as `_db`. External networks of stopped stacks are kept too. ([e86eaff])
+- **Prune untagged** kept images that lost their tag to a newer pull. ([e86eaff])
+- A refused override file left the compose and `.env` files changed, and a dangling symlink was written through. ([a643dde])
+- SSH git remotes failed: the image had no ssh client, and `core.sshCommand` was ignored. ([de815c2])
+- Text typed in the console before a reconnect was sent with the next command. ([2c9d193])
+- The unsaved-changes dialog could block all navigation after two presses of Escape. ([926c445])
+- Text typed during a deploy or save looked saved and could be lost. ([926c445])
+- Stacks on Dockge agents had no port links, and upstream master agents had no per-service actions. ([93a9406])
+- A Dockge 1.5.0 server kept showing old container states of a dockge-mod agent after an error. ([93a9406])
+- The update badge stayed after a pull when a check had failed before it. ([391b4c6])
+
 ## [1.5.0-mod-2026-10-01] - 2026-10-01
 
 ### Changed
@@ -140,24 +185,41 @@ First release. Differences from Dockge:
 
 - The check for a new Dockge version on GitHub.
 
-[Unreleased]: https://github.com/drtaru/dockge-mod/compare/5a8d20123263f86f4c2f7be5d52c0fec862e3327...master
-[1.5.0-mod-2026-09-30-4]: https://github.com/drtaru/dockge-mod/commit/5a8d20123263f86f4c2f7be5d52c0fec862e3327
-[1.5.0-mod-2026-09-30-3]: https://github.com/drtaru/dockge-mod/commit/b42c9cfaa283d0d42e0f7dc7457f2c9066b481bb
-[1.5.0-mod-2026-09-30-2]: https://github.com/drtaru/dockge-mod/commit/97b891f9ac6ddbb1805778fd65266b868cd61a9f
-[1.5.0-mod-2026-09-30]: https://github.com/drtaru/dockge-mod/commit/e8dd3ff6aa61f3fc3c4270eb5db19d1bf8cbfaec
-[1.5.0-mod-38b177a]: https://github.com/drtaru/dockge-mod/commit/38b177ab7addf3f52c879d4e2c12fd49acb1bb6f
-[1.5.0-mod-c056412]: https://github.com/drtaru/dockge-mod/commit/c05641250d5fac345ed7f1be1a417767bad4acd6
-[9a9f155]: https://github.com/drtaru/dockge-mod/commit/9a9f155
-[5f93947]: https://github.com/drtaru/dockge-mod/commit/5f93947
-[45e0a42]: https://github.com/drtaru/dockge-mod/commit/45e0a42
-[b10d053]: https://github.com/drtaru/dockge-mod/commit/b10d053
-[e67d554]: https://github.com/drtaru/dockge-mod/commit/e67d554
-[54725af]: https://github.com/drtaru/dockge-mod/commit/54725af
-[4c4e9e5]: https://github.com/drtaru/dockge-mod/commit/4c4e9e5
-[3a8a440]: https://github.com/drtaru/dockge-mod/commit/3a8a440
-[51973af]: https://github.com/drtaru/dockge-mod/commit/51973af
-[21ff72a]: https://github.com/drtaru/dockge-mod/commit/21ff72a
-[8707181]: https://github.com/drtaru/dockge-mod/commit/8707181
-[98cb6c2]: https://github.com/drtaru/dockge-mod/commit/98cb6c2
-[bc22502]: https://github.com/drtaru/dockge-mod/commit/bc22502
-[d37663b]: https://github.com/drtaru/dockge-mod/commit/d37663b
+[Unreleased]: https://github.com/drtaru/dockge-mod/compare/6d9c753...master
+[1.5.0-mod-2026-12-03]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-03
+[1.5.0-mod-2026-12-02]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-02
+[1.5.0-mod-2026-12-01]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-01
+[1.5.0-mod-2026-10-01]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-10-01
+[1.5.0-mod-2026-09-30-4]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-09-30-4
+[1.5.0-mod-2026-09-30-3]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-09-30-3
+[1.5.0-mod-2026-09-30-2]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-09-30-2
+[1.5.0-mod-2026-09-30]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-09-30
+[1.5.0-mod-38b177a]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-38b177a
+[1.5.0-mod-c056412]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-c056412
+[9a9f155]: https://github.com/ethanpil/dockge-mod/commit/9a9f155
+[5f93947]: https://github.com/ethanpil/dockge-mod/commit/5f93947
+[45e0a42]: https://github.com/ethanpil/dockge-mod/commit/45e0a42
+[b10d053]: https://github.com/ethanpil/dockge-mod/commit/b10d053
+[e67d554]: https://github.com/ethanpil/dockge-mod/commit/e67d554
+[54725af]: https://github.com/ethanpil/dockge-mod/commit/54725af
+[4c4e9e5]: https://github.com/ethanpil/dockge-mod/commit/4c4e9e5
+[3a8a440]: https://github.com/ethanpil/dockge-mod/commit/3a8a440
+[51973af]: https://github.com/ethanpil/dockge-mod/commit/51973af
+[21ff72a]: https://github.com/ethanpil/dockge-mod/commit/21ff72a
+[8707181]: https://github.com/ethanpil/dockge-mod/commit/8707181
+[98cb6c2]: https://github.com/ethanpil/dockge-mod/commit/98cb6c2
+[bc22502]: https://github.com/ethanpil/dockge-mod/commit/bc22502
+[d37663b]: https://github.com/ethanpil/dockge-mod/commit/d37663b
+[de815c2]: https://github.com/ethanpil/dockge-mod/commit/de815c2
+[e86eaff]: https://github.com/ethanpil/dockge-mod/commit/e86eaff
+[a643dde]: https://github.com/ethanpil/dockge-mod/commit/a643dde
+[2c9d193]: https://github.com/ethanpil/dockge-mod/commit/2c9d193
+[926c445]: https://github.com/ethanpil/dockge-mod/commit/926c445
+[93a9406]: https://github.com/ethanpil/dockge-mod/commit/93a9406
+[391b4c6]: https://github.com/ethanpil/dockge-mod/commit/391b4c6
+[97aa1a8]: https://github.com/ethanpil/dockge-mod/commit/97aa1a8
+[987c4fc]: https://github.com/ethanpil/dockge-mod/commit/987c4fc
+[ed8ff70]: https://github.com/ethanpil/dockge-mod/commit/ed8ff70
+[ede450f]: https://github.com/ethanpil/dockge-mod/commit/ede450f
+[0b4b3bc]: https://github.com/ethanpil/dockge-mod/commit/0b4b3bc
+[cd459e7]: https://github.com/ethanpil/dockge-mod/commit/cd459e7

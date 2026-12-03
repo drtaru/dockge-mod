@@ -12,7 +12,7 @@
                     <slot />
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn" :class="btnStyle" :disabled="busy" @click="yes">
+                    <button type="button" class="btn" :class="btnStyle" :disabled="busy || yesDisabled" @click="yes">
                         {{ yesText }}
                     </button>
                     <button v-if="altText" type="button" class="btn" :class="altStyle" :disabled="busy" @click="alt">
@@ -94,6 +94,11 @@ export default {
             type: Boolean,
             default: false,
         },
+        /** Disable only the yes button, for example until the user types a name */
+        yesDisabled: {
+            type: Boolean,
+            default: false,
+        },
         /**
          * Keep the dialog on screen after a button is pressed. The parent
          * then calls hide() when its action is complete. Use this with busy
@@ -171,6 +176,11 @@ export default {
          * @returns {void}
          */
         hide() {
+            // A closed dialog sends no hidden event to clear the flag, which
+            // would then swallow the next dismissal
+            if (!this.isOpen) {
+                return;
+            }
             this.answered = true;
             this.modal?.hide();
         },

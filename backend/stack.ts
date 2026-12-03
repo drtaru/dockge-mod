@@ -16,6 +16,7 @@ import {
     envsubstYAML,
     EXITED, getCombinedTerminalName, getServiceLogsTerminalName,
     getComposeTerminalName, getContainerExecTerminalName,
+    normalizeProjectName,
     RUNNING, TERMINAL_ROWS,
     UNKNOWN
 } from "../common/util-common";
@@ -27,6 +28,7 @@ import dotenv from "dotenv";
 import { StackBackup, StackFiles } from "./stack-backup";
 import { ImageUpdateChecker } from "./image-update";
 import { parseJSONLines } from "./docker-resources";
+import { refusedRegistry } from "./registry-login";
 
 /**
  * Images and project names parsed from a stack's compose file.
@@ -40,6 +42,24 @@ export interface ComposeInfo {
     projectNames : string[];
     /** Image names that a build of this stack produces */
     buildImages : string[];
+    /** Names of the external networks of this stack */
+    externalNetworks : string[];
+}
+
+/**
+ * The error of a failed compose command. When a registry refused the pull,
+ * say so and point to the registry logins.
+ * @param message The usual error message
+ * @param output The terminal output of the command
+ * @returns The error to throw
+ */
+function composeFailure(message : string, output : string) : Error {
+    const registry = refusedRegistry(output);
+    if (registry === null) {
+        return new Error(message);
+    }
+    const name = registry === "" ? "The registry" : registry;
+    return new Error(message + " " + name + " refused access. If the image is private, add a login under Settings > Registry logins.");
 }
 
 export class Stack {
@@ -104,127 +124,121 @@ export class Stack {
         if (process.platform === "win32") {
             dir = dir.replace(/\\/g, "/");
         }
-        // Repo config can still run commands (fsmonitor, filters, hooks), so
-        // getGitInfo runs as the owner and a pull runs without hooks.
+        // Repo config can still run commands (filters, drivers, helpers), so
+        // git runs as the user who controls that config. See gitUser.
         return [ "-c", "safe.directory=" + dir, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" ];
     }
 
     /**
-     * Owner of .git if we run as root and another user owns it, else null.
+     * The user that git must run as in this checkout. The repo config can
+     * run commands, so a user who owns the stack directory, .git or
+     * .git/config must not get root's rights through it.
+     * @returns null to run as the server user (root owns everything, or the
+     * server does not run as root), the non-root owner, or "unsafe" if .git
+     * or .git/config is a symlink, since a link can make the checked file
+     * differ from the one git reads.
      */
-    protected get gitOwner() : { uid : number, gid : number } | null {
+    protected get gitUser() : { uid : number, gid : number } | null | "unsafe" {
+        const gitPath = path.join(this.fullPath, ".git");
+        const stats : fs.Stats[] = [];
+        try {
+            stats.push(fs.statSync(this.fullPath));
+            const gitStat = fs.lstatSync(gitPath);
+            if (gitStat.isSymbolicLink()) {
+                return "unsafe";
+            }
+            stats.push(gitStat);
+            if (gitStat.isDirectory()) {
+                const configStat = fs.lstatSync(path.join(gitPath, "config"));
+                if (configStat.isSymbolicLink()) {
+                    return "unsafe";
+                }
+                stats.push(configStat);
+            }
+        } catch (e) {
+            return "unsafe";
+        }
+
         if (process.getuid?.() !== 0) {
             return null;
         }
-        try {
-            const stat = fs.statSync(path.join(this.fullPath, ".git"));
-            if (stat.uid === 0) {
-                return null;
-            }
-            return {
-                uid: stat.uid,
-                gid: stat.gid,
-            };
-        } catch (e) {
-            return null;
-        }
-    }
-
-    /**
-     * Spawn options to run git as the checkout owner, so commands from the
-     * repo config run with that user's rights instead of root's.
-     */
-    protected get gitOwnerOptions() : { uid? : number, gid? : number, env? : NodeJS.ProcessEnv } {
-        const owner = this.gitOwner;
+        const owner = stats.find((stat) => stat.uid !== 0);
         if (!owner) {
-            return {};
+            return null;
         }
         return {
             uid: owner.uid,
             // Avoid the root group, which can read root-group files
             gid: owner.gid === 0 ? 65534 : owner.gid,
-            // Git fails if it cannot read the global config in root's home
-            env: {
-                ...process.env,
-                HOME: os.tmpdir(),
-                XDG_CONFIG_HOME: os.tmpdir(),
-            },
         };
     }
 
     /**
-     * Run git as the owner of the checkout and return its output.
+     * Environment for git run as another user: a private home in the temp
+     * directory (git needs one, and a shared one would let one user set
+     * filters for another) and none of the server's variables.
+     * @param user The user git runs as
+     */
+    protected static gitUserEnv(user : { uid : number, gid : number }) : NodeJS.ProcessEnv {
+        const home = path.join(os.tmpdir(), "dockge-git-" + user.uid);
+        try {
+            fs.mkdirSync(home, { mode: 0o700 });
+            fs.chownSync(home, user.uid, user.gid);
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== "EEXIST") {
+                throw e;
+            }
+        }
+        const stat = fs.lstatSync(home);
+        if (!stat.isDirectory() || stat.uid !== user.uid || (stat.mode & 0o077) !== 0) {
+            throw new Error("The git home " + home + " is not a private directory of uid " + user.uid);
+        }
+        const env : NodeJS.ProcessEnv = {
+            PATH: process.env.PATH,
+            HOME: home,
+            XDG_CONFIG_HOME: home,
+            GIT_CONFIG_NOSYSTEM: "1",
+        };
+        for (const name of [ "LANG", "LC_ALL", "TZ", "GIT_SSH_COMMAND" ]) {
+            if (process.env[name]) {
+                env[name] = process.env[name];
+            }
+        }
+        return env;
+    }
+
+    /**
+     * Spawn options to run git as the user from gitUser.
+     * @throws Error if the checkout is unsafe
+     */
+    protected get gitSpawnOptions() : { uid? : number, gid? : number, env? : NodeJS.ProcessEnv } {
+        const user = this.gitUser;
+        if (user === "unsafe") {
+            throw new ValidationError(".git or .git/config of the stack " + this.name + " is a symlink. Git does not run there.");
+        }
+        if (!user) {
+            return {};
+        }
+        return {
+            ...user,
+            env: Stack.gitUserEnv(user),
+        };
+    }
+
+    /**
+     * Run git as the user from gitUser and return its output.
      * @param args The git arguments
      * @returns The trimmed standard output
      */
     protected async gitOutput(...args : string[]) : Promise<string> {
         const res = await childProcessAsync.spawn("git", [ ...this.gitSafeArgs, ...args ], {
-            ...this.gitOwnerOptions,
+            ...this.gitSpawnOptions,
             cwd: this.path,
             encoding: "utf-8",
             maxBuffer: 10 * 1024 * 1024,
             timeout: 30000,
         });
         return (res.stdout?.toString() ?? "").trim();
-    }
-
-    /**
-     * A pull runs as root and leaves root-owned files that break the owner's
-     * own git commands. Chown .git and the pulled files back to the owner.
-     * Only root-owned entries change, so container data keeps its owner.
-     * @param owner The owner of the checkout
-     * @param before The commit before the pull, or "" if unknown
-     */
-    protected async restoreGitOwnership(owner : { uid : number, gid : number }, before : string) : Promise<void> {
-        const give = async (target : string) => {
-            try {
-                const stat = await fsAsync.lstat(target);
-                if (stat.uid === 0) {
-                    await fsAsync.lchown(target, owner.uid, owner.gid);
-                }
-            } catch (e) {
-                // Removed since the pull
-            }
-        };
-
-        const walk = async (dir : string) : Promise<void> => {
-            await give(dir);
-            let entries : fs.Dirent[];
-            try {
-                entries = await fsAsync.readdir(dir, { withFileTypes: true });
-            } catch (e) {
-                return;
-            }
-            for (const entry of entries) {
-                const target = path.join(dir, entry.name);
-                if (entry.isDirectory()) {
-                    await walk(target);
-                } else {
-                    await give(target);
-                }
-            }
-        };
-
-        const gitPath = path.join(this.fullPath, ".git");
-        if ((await fsAsync.lstat(gitPath)).isDirectory()) {
-            await walk(gitPath);
-        } else {
-            await give(gitPath);
-        }
-
-        if (before === "") {
-            return;
-        }
-        const changed = (await this.gitOutput("diff", "--name-only", before, "HEAD")).split("\n").filter((line) => line !== "");
-        const root = path.resolve(this.fullPath);
-        for (const file of changed) {
-            // Include parent directories up to the checkout root
-            let target = path.resolve(root, file);
-            while (target.startsWith(root + path.sep)) {
-                await give(target);
-                target = path.dirname(target);
-            }
-        }
     }
 
     /**
@@ -238,17 +252,18 @@ export class Stack {
             return null;
         }
 
-        const git = (...args : string[]) => childProcessAsync.spawn("git", [ ...this.gitSafeArgs, ...args ], {
-            ...this.gitOwnerOptions,
-            cwd: this.path,
-            encoding: "utf-8",
-            // Output can exceed the 200 KiB default, and a hung git must not
-            // block the page. Same values as runComposeConfig.
-            maxBuffer: 10 * 1024 * 1024,
-            timeout: 30000,
-        });
-
         try {
+            const options = this.gitSpawnOptions;
+            const git = (...args : string[]) => childProcessAsync.spawn("git", [ ...this.gitSafeArgs, ...args ], {
+                ...options,
+                cwd: this.path,
+                encoding: "utf-8",
+                // Output can exceed the 200 KiB default, and a hung git must not
+                // block the page. Same values as runComposeConfig.
+                maxBuffer: 10 * 1024 * 1024,
+                timeout: 30000,
+            });
+
             const [ branchRes, statusRes ] = await Promise.all([
                 git("rev-parse", "--abbrev-ref", "HEAD"),
                 git("status", "--porcelain", "--untracked-files=no"),
@@ -276,16 +291,26 @@ export class Stack {
 
     /**
      * Run `git pull` in the stack directory, with output in the stack's
-     * compose terminal. Credential prompts are disabled because nobody can
-     * answer them there and the pull would hang.
+     * compose terminal. It runs as the user from gitUser, so a checkout
+     * owned by another user needs credentials that user can read.
+     * Prompts and the merge editor are off, because nobody can answer them
+     * there and the pull would hang.
      */
     async gitPull(socket : DockgeSocket) : Promise<number> {
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
+        const options = this.gitSpawnOptions;
         const env : NodeJS.ProcessEnv = {
+            ...options.env,
             GIT_TERMINAL_PROMPT: "0",
+            GIT_MERGE_AUTOEDIT: "no",
+            GIT_EDITOR: "true",
         };
-        if (!process.env.GIT_SSH_COMMAND) {
-            env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+        // Do not override a key chosen with core.sshCommand
+        if (!env.GIT_SSH_COMMAND && !process.env.GIT_SSH_COMMAND) {
+            const sshCommand = await this.gitOutput("config", "--get", "core.sshCommand").catch(() => "");
+            if (sshCommand === "") {
+                env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+            }
         }
         // Back up first, since the pull changes the files
         const current = await this.currentFiles();
@@ -293,17 +318,11 @@ export class Stack {
             await StackBackup.create(this.name, "pull", current);
         }
 
-        const owner = this.gitOwner;
-        const before = owner ? await this.gitOutput("rev-parse", "HEAD").catch(() => "") : "";
-
-        const exitCode = await Terminal.exec(this.server, socket, terminalName, "git", [ ...this.gitSafeArgs, "pull" ], this.path, env);
-
-        // Also after a failed pull, which can write objects and FETCH_HEAD
-        if (owner) {
-            await this.restoreGitOwnership(owner, before).catch((e) => {
-                log.warn("gitPull", "Cannot give the files of " + this.name + " back to their owner: " + errorMessage(e));
-            });
-        }
+        const user = options.uid !== undefined && options.gid !== undefined ? {
+            uid: options.uid,
+            gid: options.gid,
+        } : undefined;
+        const exitCode = await Terminal.exec(this.server, socket, terminalName, "git", [ ...this.gitSafeArgs, "pull" ], this.path, env, user);
 
         if (exitCode !== 0) {
             throw new Error("Failed to pull, please check the terminal output for more information.");
@@ -361,11 +380,12 @@ export class Stack {
     protected _composeInfo? : ComposeInfo;
 
     /**
-     * Images and project names from the compose file, with .env variables
-     * substituted.
+     * Images, project names, and external networks from the compose file and
+     * its override file, with .env variables substituted. Docker merges the
+     * override file on every deploy, so its images count too.
      *
-     * Callers that remove resources must check ok: a broken compose file
-     * gives empty lists, which protect nothing.
+     * Callers that remove resources must check ok: a broken or unreadable
+     * compose file gives empty lists, which protect nothing.
      */
     get composeInfo() : ComposeInfo {
         if (this._composeInfo !== undefined) {
@@ -377,6 +397,7 @@ export class Stack {
             images: [],
             projectNames: [],
             buildImages: [],
+            externalNetworks: [],
         };
         this._composeInfo = info;
 
@@ -391,32 +412,67 @@ export class Stack {
                 ...env,
                 ...dotenv.parse(this.composeENV),
             };
-            const doc = yaml.parse(envsubstYAML(this.composeYAML, env));
+
+            // Read the files here: the getters turn a read error into an
+            // empty file, which would protect nothing
+            const composeText = this._composeYAML ?? fs.readFileSync(path.join(this.path, this._composeFileName), "utf-8");
+            let overrideText : string | null = typeof this._composeOverrideYAML === "string" ? this._composeOverrideYAML : null;
+            if (this._composeOverrideYAML === undefined) {
+                try {
+                    overrideText = fs.readFileSync(path.join(this.path, this.composeOverrideFileName), "utf-8");
+                } catch (e) {
+                    if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+                        throw e;
+                    }
+                }
+            }
+            const docs = [ yaml.parse(envsubstYAML(composeText, env)) ];
+            if (overrideText !== null) {
+                docs.push(yaml.parse(envsubstYAML(overrideText, env)));
+            }
 
             // Docker names the project after the directory, unless the
-            // compose file or .env overrides it. Names are lowercased.
-            const projects = new Set<string>([ this.name.toLowerCase() ]);
-            if (typeof doc?.name === "string" && doc.name.trim() !== "") {
-                projects.add(doc.name.trim().toLowerCase());
+            // compose file or .env overrides it
+            const projects = new Set<string>([ normalizeProjectName(this.name) ]);
+            for (const doc of docs) {
+                if (typeof doc?.name === "string" && doc.name.trim() !== "") {
+                    projects.add(normalizeProjectName(doc.name));
+                }
             }
             if (typeof env.COMPOSE_PROJECT_NAME === "string" && env.COMPOSE_PROJECT_NAME.trim() !== "") {
-                projects.add(env.COMPOSE_PROJECT_NAME.trim().toLowerCase());
+                projects.add(normalizeProjectName(env.COMPOSE_PROJECT_NAME));
             }
+            projects.delete("");
             info.projectNames = [ ...projects ];
 
-            const services = doc?.services;
-            if (services && typeof services === "object") {
-                for (const [ serviceName, service ] of Object.entries(services) as [ string, { image? : unknown, build? : unknown } | null ][]) {
-                    if (service && typeof service.image === "string" && service.image.trim() !== "") {
-                        info.images.push(service.image.trim());
-                        continue;
-                    }
-                    // Docker names a built image "<project>-<service>"
-                    if (service && service.build !== undefined && service.build !== null) {
-                        for (const project of info.projectNames) {
-                            info.buildImages.push(project + "-" + serviceName);
-                            info.buildImages.push(project + "_" + serviceName);
+            for (const doc of docs) {
+                const services = doc?.services;
+                if (services && typeof services === "object") {
+                    for (const [ serviceName, service ] of Object.entries(services) as [ string, { image? : unknown, build? : unknown } | null ][]) {
+                        if (service && typeof service.image === "string" && service.image.trim() !== "") {
+                            info.images.push(service.image.trim());
                         }
+                        // Docker names a built image "<project>-<service>"
+                        if (service && service.build !== undefined && service.build !== null) {
+                            for (const project of info.projectNames) {
+                                info.buildImages.push(project + "-" + serviceName);
+                                info.buildImages.push(project + "_" + serviceName);
+                            }
+                        }
+                    }
+                }
+
+                const networks = doc?.networks;
+                if (networks && typeof networks === "object") {
+                    for (const [ key, network ] of Object.entries(networks) as [ string, { external? : unknown, name? : unknown } | null ][]) {
+                        const external = network?.external;
+                        if (!external) {
+                            continue;
+                        }
+                        // The old form is external: { name: ... }
+                        const legacyName = typeof external === "object" ? (external as { name? : unknown }).name : undefined;
+                        const name = typeof network?.name === "string" ? network.name : typeof legacyName === "string" ? legacyName : key;
+                        info.externalNetworks.push(name);
                     }
                 }
             }
@@ -623,6 +679,24 @@ export class Stack {
             }
         }
 
+        // Check the override path before anything is written, so a refused
+        // save changes no file. lstat also sees a dangling symlink, which
+        // existsSync misses and writeFileSync would follow.
+        const overridePath = path.join(dir, this.composeOverrideFileName);
+        if (this._composeOverrideYAML !== undefined) {
+            let overrideStat : fs.Stats | null = null;
+            try {
+                overrideStat = fs.lstatSync(overridePath);
+            } catch (e) {
+                if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+                    throw e;
+                }
+            }
+            if (overrideStat && !overrideStat.isFile()) {
+                throw new ValidationError("The override file is not a usual file. Examine the stack directory.");
+            }
+        }
+
         // Write or overwrite the compose.yaml
         const composePath = path.join(dir, this._composeFileName);
         fs.writeFileSync(composePath, this.composeYAML);
@@ -637,13 +711,6 @@ export class Stack {
 
         // Write or remove the override file. Undefined means leave it alone.
         if (this._composeOverrideYAML !== undefined) {
-            const overridePath = path.join(dir, this.composeOverrideFileName);
-
-            // Do not write through or delete a symlink or directory
-            if (fs.existsSync(overridePath) && !fs.lstatSync(overridePath).isFile()) {
-                throw new ValidationError("The override file is not a usual file. Examine the stack directory.");
-            }
-
             if (this.hasOverrideContent()) {
                 fs.writeFileSync(overridePath, this._composeOverrideYAML as string);
                 writtenFiles.push(overridePath);
@@ -766,10 +833,10 @@ export class Stack {
 
     async deploy(socket : DockgeSocket) : Promise<number> {
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
-        let exitCode = await Terminal.exec(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", "--remove-orphans"), this.path);
+        const { exitCode, output } = await Terminal.execWithOutput(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", "--remove-orphans"), this.path);
         Stack.invalidateCaches([ this.name ]);
         if (exitCode !== 0) {
-            throw new Error("Failed to deploy, please check the terminal output for more information.");
+            throw composeFailure("Failed to deploy, please check the terminal output for more information.", output);
         }
         return exitCode;
     }
@@ -1025,10 +1092,10 @@ export class Stack {
 
     async start(socket: DockgeSocket) {
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
-        let exitCode = await Terminal.exec(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", "--remove-orphans"), this.path);
+        const { exitCode, output } = await Terminal.execWithOutput(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", "--remove-orphans"), this.path);
         Stack.invalidateCaches([ this.name ]);
         if (exitCode !== 0) {
-            throw new Error("Failed to start, please check the terminal output for more information.");
+            throw composeFailure("Failed to start, please check the terminal output for more information.", output);
         }
         return exitCode;
     }
@@ -1065,10 +1132,11 @@ export class Stack {
 
     async update(socket: DockgeSocket) {
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
-        let exitCode = await Terminal.exec(this.server, socket, terminalName, "docker", this.getComposeOptions("pull"), this.path);
+        const pull = await Terminal.execWithOutput(this.server, socket, terminalName, "docker", this.getComposeOptions("pull"), this.path);
+        let exitCode = pull.exitCode;
         Stack.invalidateCaches([ this.name ]);
         if (exitCode !== 0) {
-            throw new Error("Failed to pull, please check the terminal output for more information.");
+            throw composeFailure("Failed to pull, please check the terminal output for more information.", pull.output);
         }
 
         // Clear the update badge of the pulled images
@@ -1293,10 +1361,10 @@ export class Stack {
     async startService(socket: DockgeSocket, serviceName: string) {
         checkServiceName(serviceName);
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
-        const exitCode = await Terminal.exec(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", serviceName), this.path);
+        const { exitCode, output } = await Terminal.execWithOutput(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", serviceName), this.path);
         Stack.invalidateCaches([ this.name ]);
         if (exitCode !== 0) {
-            throw new Error(`Failed to start service ${serviceName}, please check logs for more information.`);
+            throw composeFailure(`Failed to start service ${serviceName}, please check logs for more information.`, output);
         }
 
         return exitCode;

@@ -75,6 +75,24 @@ RUN tar -xJf /tmp/git.tar.xz --strip-components=1 \
     && mkdir -p /out/usr/local/lib \
     && cp -a /usr/local/lib/libcurl.so.4* /out/usr/local/lib/
 
+# Trixie's OpenSSH client is affected by CVE-2026-60002. Build the client
+# tools for Trixie until a fixed package is available for this base.
+FROM build_git AS build_ssh
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libedit-dev libfido2-dev libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz /tmp/openssh.tar.gz
+WORKDIR /src/openssh
+RUN tar -xzf /tmp/openssh.tar.gz --strip-components=1 \
+    && ./configure --prefix=/usr --sysconfdir=/etc/ssh --libexecdir=/usr/lib/openssh \
+        --with-kerberos5=/usr --with-libedit --with-security-key-builtin \
+    && make -j"$(nproc)" ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan ssh-pkcs11-helper ssh-sk-helper \
+    && install -d /ssh/usr/bin /ssh/usr/lib/openssh \
+    && install -s ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan /ssh/usr/bin \
+    && install -s ssh-pkcs11-helper ssh-sk-helper /ssh/usr/lib/openssh \
+    && install -Dm644 ssh_config /ssh/etc/ssh/ssh_config \
+    && install -Dm644 LICENCE /ssh/usr/share/doc/openssh-client/copyright
+
 ############################################
 # Healthcheck Binary
 # Go compiles for the target architecture on the build platform, so
@@ -144,6 +162,9 @@ RUN npm run build:frontend
 ############################################
 FROM base AS release
 WORKDIR /app
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libedit2 libfido2-1 \
+    && rm -rf /var/lib/apt/lists/*
 # The server never runs npm. Removing it, and corepack, removes their
 # bundled dependencies from the image.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
@@ -154,6 +175,7 @@ COPY --from=build_compose /docker-compose /usr/local/libexec/docker/cli-plugins/
 COPY --from=docker_cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=build_git /out/usr/ /usr/
 COPY --from=build_git /src/curl/COPYING /usr/local/share/doc/curl/COPYING
+COPY --from=build_ssh /ssh/ /
 ARG TARGETARCH
 RUN --mount=type=bind,from=expat_packages,target=/tmp/expat \
     dpkg -i "/tmp/expat/$TARGETARCH/libexpat1.deb" \
