@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+## [1.5.0-mod-2026-12-19] - 2026-12-19
+
 ### Security
 
 - Node.js 22.24.0 fixes four high-severity issues in HTTP/2, TLS, and PEM parsing (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948) and 11 medium and low ones.
@@ -191,7 +193,8 @@ First release. Differences from Dockge:
 
 - The check for a new Dockge version on GitHub.
 
-[Unreleased]: https://github.com/drtaru/dockge-mod/compare/6d9c753...master
+[Unreleased]: https://github.com/drtaru/dockge-mod/compare/1.5.0-mod-2026-12-19...master
+[1.5.0-mod-2026-12-19]: https://github.com/drtaru/dockge-mod/releases/tag/1.5.0-mod-2026-12-19
 [1.5.0-mod-2026-12-03]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-03
 [1.5.0-mod-2026-12-02]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-02
 [1.5.0-mod-2026-12-01]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-01
