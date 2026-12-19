@@ -7,7 +7,7 @@
 # Buildx supports stacks with a build section. See docker/openvex.json for the
 # linked packages reviewed for this pinned release.
 ############################################
-FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker_cli
+FROM docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS docker_cli
 
 ############################################
 # Base
@@ -16,7 +16,7 @@ FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6
 #
 # git: stacks that are git checkouts (branch badge, Pull & Redeploy).
 ############################################
-FROM node:22.23.5-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS base
+FROM node:22.24.0-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298 AS base
 # The publish workflow changes this file once per attempt to refresh APT.
 RUN --mount=type=bind,source=docker/apt-cache-key,target=/tmp/apt-cache-key \
     apt-get update \
@@ -53,7 +53,7 @@ RUN apt-get update \
         gcc gettext libc6-dev libbrotli-dev libgnutls28-dev libidn2-dev libkrb5-dev \
         libnghttp2-dev libpcre2-dev libpsl-dev libssh2-1-dev libzstd-dev make pkg-config xz-utils zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
-ADD --checksum=sha256:8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5 https://curl.se/download/curl-8.23.0.tar.xz /tmp/curl.tar.xz
+ADD --checksum=sha256:fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174 https://curl.se/download/curl-8.24.0.tar.xz /tmp/curl.tar.xz
 WORKDIR /src/curl
 RUN tar -xJf /tmp/curl.tar.xz --strip-components=1 \
     && ./configure --prefix=/usr/local --disable-static --disable-docs --disable-manual \
@@ -98,7 +98,7 @@ RUN tar -xzf /tmp/openssh.tar.gz --strip-components=1 \
 # Go compiles for the target architecture on the build platform, so
 # this stage does not run under emulation.
 ############################################
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go_builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_builder
 ENV GOTOOLCHAIN=local
 FROM go_builder AS build_healthcheck
 WORKDIR /app
@@ -108,8 +108,9 @@ COPY ./extra/healthcheck.go ./extra/healthcheck.go
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o ./extra/healthcheck ./extra/healthcheck.go
 
-# Rebuild Compose with patched networking and OpenTelemetry dependencies.
-# The upstream Compose 5.8.1 binary still links code affected by CVE-2026-128085.
+# Rebuild Compose with patched networking, SSH, gRPC, Docker CLI, and OpenTelemetry
+# dependencies. The upstream Compose 5.8.1 binary still links code affected by
+# CVE-2026-128085, CVE-2026-97044, and CVE-2026-97047.
 FROM go_builder AS build_compose
 WORKDIR /src
 ARG TARGETOS
@@ -119,7 +120,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     && go mod download "github.com/docker/compose/v5@$compose_version" \
     && cp -R "/go/pkg/mod/github.com/docker/compose/v5@$compose_version/." . \
     && chmod u+w go.mod go.sum \
-    && go get golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 go.opentelemetry.io/otel/sdk@v1.47.0 \
+    && go get golang.org/x/net@v0.65.0 golang.org/x/crypto@v0.62.0 go.opentelemetry.io/otel/sdk@v1.48.0 \
+        google.golang.org/grpc@v1.85.1 github.com/docker/cli@v29.10.2+incompatible \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
         go build -mod=mod -trimpath -ldflags="-s -w -X github.com/docker/compose/v5/internal.Version=$compose_version" -o /docker-compose ./cmd
 
@@ -144,7 +146,7 @@ RUN if [ -n "$APP_VERSION" ]; then npm pkg set version="$APP_VERSION"; fi
 # multi-arch build must not recompile it per target under QEMU. This stage only
 # needs Node.js, thus it starts from the plain node image.
 ############################################
-FROM --platform=$BUILDPLATFORM node:22.23.5-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS frontend_build
+FROM --platform=$BUILDPLATFORM node:22.24.0-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298 AS frontend_build
 WORKDIR /app
 ARG APP_VERSION
 COPY --chown=node:node  ./package.json ./package.json
