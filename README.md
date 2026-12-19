@@ -329,7 +329,7 @@ Open an [issue](https://github.com/drtaru/dockge-mod/issues) to report a bug or 
 
 ## Contributing
 
-Use Node.js 22.23.5 and Docker for the stack features. Install the dependencies once, then start the dev servers.
+Use Node.js 22.24.0 and Docker for the stack features. Install the dependencies once, then start the dev servers.
 
 ```bash
 npm ci

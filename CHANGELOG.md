@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+### Security
+
+- Node.js 22.24.0 fixes four high-severity issues in HTTP/2, TLS, and PEM parsing (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948) and 11 medium and low ones.
+- The built-in curl library is now 8.24.0, which fixes about 20 issues, such as use-after-free and TLS certificate checks. The Docker CLI is 29.10.2.
+- The Compose build uses Go 1.27.5 and newer networking, SSH, and gRPC modules. This fixes CVE-2026-97044 and CVE-2026-97047 in Compose and the Go standard library issues CVE-2026-97048 to CVE-2026-97053.
+
 ### Removed
 
 - ARMv7 release images. New releases use Debian 13 on amd64 and arm64.
