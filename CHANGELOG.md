@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+## [1.5.0-mod-2026-12-20] - 2026-12-20
+
+### Fixed
+
+- The Resources page no longer goes blank after it loads, and the agent selector in the registry logins settings works again. Both used `$tc`, which vue-i18n 11 removed.
+
 ## [1.5.0-mod-2026-12-19] - 2026-12-19
 
 ### Security
@@ -193,7 +199,8 @@ First release. Differences from Dockge:
 
 - The check for a new Dockge version on GitHub.
 
-[Unreleased]: https://github.com/drtaru/dockge-mod/compare/1.5.0-mod-2026-12-19...master
+[Unreleased]: https://github.com/drtaru/dockge-mod/compare/1.5.0-mod-2026-12-20...master
+[1.5.0-mod-2026-12-20]: https://github.com/drtaru/dockge-mod/releases/tag/1.5.0-mod-2026-12-20
 [1.5.0-mod-2026-12-19]: https://github.com/drtaru/dockge-mod/releases/tag/1.5.0-mod-2026-12-19
 [1.5.0-mod-2026-12-03]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-03
 [1.5.0-mod-2026-12-02]: https://github.com/ethanpil/dockge-mod/releases/tag/1.5.0-mod-2026-12-02

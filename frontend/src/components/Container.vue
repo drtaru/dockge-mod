@@ -253,7 +253,7 @@ export default defineComponent({
                 }
                 return 0;
             };
-            // Only the count 1 is singular. $tc with 0 selects the singular
+            // Only the count 1 is singular. Some plural rules select the singular
             // form in some rules, which gives "0 port".
             const label = (key, n) => this.$t(key, n === 1 ? 1 : 2).toLowerCase();
             const ports = len(this.service.ports);
