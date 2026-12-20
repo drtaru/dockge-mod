@@ -172,7 +172,7 @@
                                             <span v-if="networkInfo[net.Name].attachable" class="badge bg-secondary-subtle text-secondary-emphasis">{{ $t("networkAttachable") }}</span>
                                         </div>
                                         <div v-if="networkInfo[net.Name].stacks.length > 0" class="network-facts">
-                                            {{ $tc("stackCount", networkInfo[net.Name].stacks.length) }}
+                                            {{ $t("stackCount", networkInfo[net.Name].stacks.length) }}
                                             <template v-for="stack in networkInfo[net.Name].stacks" :key="stack.name">
                                                 <router-link v-if="stack.managed" :to="stackLink(stack.name)" class="badge stack-chip">{{ stack.name }}</router-link>
                                                 <span v-else class="badge stack-chip other" :title="$t('otherProject')">{{ stack.name }}</span>
@@ -181,7 +181,7 @@
                                         <table v-if="networkInfo[net.Name].containers.length > 0" class="data-table inner-table">
                                             <thead>
                                                 <tr>
-                                                    <th>{{ $tc("container", 1) }}</th>
+                                                    <th>{{ $t("container", 1) }}</th>
                                                     <th>{{ $t("service") }}</th>
                                                     <th>{{ $t("ip") }}</th>
                                                     <th>{{ $t("state") }}</th>
@@ -221,7 +221,7 @@
                             <tr>
                                 <th>{{ $t("name") }}</th>
                                 <th>{{ $t("subnet") }}</th>
-                                <th>{{ $tc("stackCount", 2) }}</th>
+                                <th>{{ $t("stackCount", 2) }}</th>
                             </tr>
                         </thead>
                         <tbody>

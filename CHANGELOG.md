@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+### Fixed
+
+- The Resources page no longer goes blank after it loads, and the agent selector in the registry logins settings works again. Both used `$tc`, which vue-i18n 11 removed.
+
 ## [1.5.0-mod-2026-12-19] - 2026-12-19
 
 ### Security
